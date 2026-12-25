@@ -1,5 +1,6 @@
 import { LedgerEntry } from '../models/ledger.model.js';
 import { Invoice } from '../models/invoice.model.js';
+import { parseStatementDateRange } from '../utils/validation.js';
 
 export const postCharge = async ({ freelancer, client, invoice, amount, memo }) => {
   return LedgerEntry.create({
@@ -54,13 +55,12 @@ export const getInvoiceBalance = async (invoiceId) => {
 };
 
 export const getClientStatement = async (clientFilter, { startDate, endDate, page = 1, limit = 20, freelancer }) => {
-  const query = { client: clientFilter, ...(freelancer ? { freelancer } : {}) };
-
-  if (startDate || endDate) {
-    query.createdAt = {};
-    if (startDate) query.createdAt.$gte = new Date(startDate);
-    if (endDate) query.createdAt.$lte = new Date(endDate);
-  }
+  const createdAt = parseStatementDateRange({ startDate, endDate });
+  const query = {
+    client: clientFilter,
+    ...(freelancer ? { freelancer } : {}),
+    ...(createdAt ? { createdAt } : {}),
+  };
 
   const [entries, total] = await Promise.all([
     LedgerEntry.find(query)

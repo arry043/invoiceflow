@@ -12,6 +12,7 @@ process.env.NODE_ENV = 'test';
 const { default: app } = await import('../src/app.js');
 const { User } = await import('../src/models/user.model.js');
 const { Client } = await import('../src/models/client.model.js');
+const { LedgerEntry } = await import('../src/models/ledger.model.js');
 const { default: jwt } = await import('jsonwebtoken');
 
 describe('Client Statement', () => {
@@ -122,5 +123,52 @@ describe('Client Statement', () => {
       .get(`/api/clients/${otherClient._id}/statement`)
       .set('Cookie', `token=${freelancerToken}`)
       .expect(404);
+  });
+  it('includes the entire selected end date and rejects invalid ranges', async () => {
+    const datedClient = new Client({
+      freelancer: freelancerId,
+      name: 'Dated Client',
+      email: 'dated@test.com',
+    });
+    await datedClient.save();
+
+    const entries = [
+      ['midnight', '2026-12-25T00:00:00.000Z'],
+      ['midday', '2026-12-25T12:00:00.000Z'],
+      ['end of day', '2026-12-25T23:59:59.999Z'],
+      ['next day', '2026-12-26T00:00:00.000Z'],
+    ];
+    for (const [memo, createdAt] of entries) {
+      await LedgerEntry.create({
+        freelancer: freelancerId,
+        client: datedClient._id,
+        type: 'CHARGE',
+        amount: 100,
+        direction: 'DEBIT',
+        memo,
+        createdAt: new Date(createdAt),
+      });
+    }
+
+    const statement = (query) => request(app)
+      .get(`/api/clients/${datedClient._id}/statement?${query}`)
+      .set('Cookie', 'token=' + freelancerToken);
+
+    const sameDay = await statement('startDate=2026-12-25&endDate=2026-12-25').expect(200);
+    assert.strictEqual(sameDay.body.total, 3);
+    assert.deepStrictEqual(
+      sameDay.body.entries.map((entry) => entry.memo).sort(),
+      ['end of day', 'midday', 'midnight']
+    );
+
+    const endOnly = await statement('endDate=2026-12-25').expect(200);
+    assert.strictEqual(endOnly.body.total, 3);
+
+    const startOnly = await statement('startDate=2026-12-26').expect(200);
+    assert.strictEqual(startOnly.body.total, 1);
+    assert.strictEqual(startOnly.body.entries[0].memo, 'next day');
+
+    await statement('startDate=2026-12-26&endDate=2026-12-25').expect(400);
+    await statement('endDate=2026-02-30').expect(400);
   });
 });
